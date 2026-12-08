@@ -283,7 +283,21 @@ void cmdDelete(const char *name)
     printf("Deleted %s '%s'\n", type == 'D' ? "directory" : "file", name);
 }
 
-/* DIR: list every occupied entry in all sectors of the current directory. */
+/* Print the sector numbers of a file's data chain, in file order. */
+static void printDataChain(int s)
+{
+    if (s == 0) {
+        printf("(none)");
+        return;
+    }
+    for (; s != 0; s = sector[s].data.frwdf)
+        printf("%d%s", s, sector[s].data.frwdf != 0 ? " " : "");
+}
+
+/*
+ * DIR: list every occupied entry in all sectors of the current directory.
+ * Files also show their size and the blocks (sectors) holding their data.
+ */
 void cmdDir(void)
 {
     int count = 0;
@@ -294,9 +308,13 @@ void cmdDir(void)
 
             if (sector[s].directory.dir[i].type == 'D')
                 printf("  D  %-8s\n", sector[s].directory.dir[i].name);
-            else
-                printf("  U  %-8s %d bytes\n", sector[s].directory.dir[i].name,
+            else {
+                printf("  U  %-8s %d bytes  blocks: ",
+                       sector[s].directory.dir[i].name,
                        sector[s].directory.dir[i].size);
+                printDataChain(sector[s].directory.dir[i].link);
+                printf("\n");
+            }
             count++;
         }
         int next = sector[s].directory.frwd;
