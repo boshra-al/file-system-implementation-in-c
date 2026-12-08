@@ -311,6 +311,11 @@ void cmdDelete(const char *path)
             printf("Error: the root directory cannot be deleted\n");
             return;
         }
+        /* A path such as /DOCS can name the directory we are standing in. */
+        if (link == curDir) {
+            printf("Error: '%s' is the current directory; CD out of it first\n", path);
+            return;
+        }
         if (!dirIsEmpty(link)) {
             printf("Error: directory '%s' is not empty\n", path);
             return;
