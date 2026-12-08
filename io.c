@@ -4,10 +4,10 @@
 #include <ctype.h>
 #include <limits.h>
 #include "fs.h"
-
+ 
 /* The size field in a directory entry is a short. */
 #define MAX_FILE_SIZE SHRT_MAX
-
+ 
 static struct {
     int  isOpen;
     char mode;      /* 'I' input, 'O' output, 'U' update */
@@ -16,7 +16,7 @@ static struct {
     int  pos;       /* file pointer: byte offset from the start   */
     char name[9];
 } of;
-
+ 
 /* Startup: no file is open. */
 void initOpenFile(void)
 {
@@ -27,12 +27,12 @@ void initOpenFile(void)
     of.pos    = 0;
     of.name[0] = '\0';
 }
-
+ 
 static int fileSize(void)
 {
     return sector[of.dirSec].directory.dir[of.dirIdx].size;
 }
-
+ 
 /*
  Return the sector holding the j-th DATA_BYTES chunk of the open file
  (j = 0 is the first).  If grow is set, missing sectors are taken from
@@ -44,7 +44,7 @@ static int dataSector(int j, int grow)
     int *link = &sector[of.dirSec].directory.dir[of.dirIdx].link;
     int prev = 0;
     int s = *link;
-
+ 
     for (int i = 0; ; i++) {
         if (s == 0) {   /* chain ends before chunk k */
             if (!grow) return -1;
@@ -62,7 +62,7 @@ static int dataSector(int j, int grow)
         s = sector[s].data.frwdf;
     }
 }
-
+ 
 /* Number of data sectors the open file already has. */
 static int sectorCount(void)
 {
@@ -72,7 +72,7 @@ static int sectorCount(void)
         c++;
     return c;
 }
-
+ 
 static int needOpen(void)
 {
     if (!of.isOpen) {
@@ -81,13 +81,13 @@ static int needOpen(void)
     }
     return 1;
 }
-
+ 
 int fileIsOpen(int sec, int idx)
 {
     return of.isOpen && of.dirSec == sec && of.dirIdx == idx;
 }
-
-/* OPEN I/O/U name : open a user file in the current directory. */
+ 
+/* OPEN I/O/U name : open a user file (name may be a path such as DOCS/C). */
 void cmdOpen(const char *modeStr, const char *name)
 {
     char mode = (char)toupper((unsigned char)modeStr[0]);
@@ -99,9 +99,13 @@ void cmdOpen(const char *modeStr, const char *name)
         printf("Error: '%s' is already open; CLOSE it first\n", of.name);
         return;
     }
-
+ 
+    int dir;
+    char leaf[MAX_NAME + 1];
+    if (!resolvePath(name, &dir, leaf)) return;
+ 
     int s, x;
-    if (!findEntry(curDir, name, &s, &x)) {
+    if (!findEntry(dir, leaf, &s, &x)) {
         printf("Error: '%s' not found\n", name);
         return;
     }
@@ -109,7 +113,7 @@ void cmdOpen(const char *modeStr, const char *name)
         printf("Error: '%s' is a directory, not a file\n", name);
         return;
     }
-
+ 
     of.isOpen = 1;
     of.mode   = mode;
     of.dirSec = s;
@@ -117,11 +121,11 @@ void cmdOpen(const char *modeStr, const char *name)
     strcpy(of.name, sector[s].directory.dir[x].name);
     /* Input and update start at the beginning; output appends at the end. */
     of.pos = (mode == 'O') ? fileSize() : 0;
-
+ 
     printf("Opened '%s' for %s\n", of.name,
            mode == 'I' ? "input" : mode == 'O' ? "output" : "update");
 }
-
+ 
 /* CLOSE : close the open file. */
 void cmdClose(void)
 {
@@ -129,10 +133,10 @@ void cmdClose(void)
     printf("Closed '%s'\n", of.name);
     of.isOpen = 0;
 }
-
+ 
 /*
  SEEK pos : set the file pointer to byte position pos (input or update).
- Positions start at 0; anything outisde 0 is rejected.
+ Positions start at 0; anything outside 0 to the file size is rejected.
  SEEK never changes the file size.
  */
 void cmdSeek(const char *posStr)
@@ -142,7 +146,7 @@ void cmdSeek(const char *posStr)
         printf("Error: SEEK is not allowed in output mode\n");
         return;
     }
-
+ 
     char *end;
     long p = strtol(posStr, &end, 10);
     if (*end || end == posStr) {
@@ -157,7 +161,7 @@ void cmdSeek(const char *posStr)
     printf("File pointer at byte %d (sector %d of the file, offset %d)\n",
            of.pos, of.pos / DATA_BYTES + 1, of.pos % DATA_BYTES);
 }
-
+ 
 /* READ n : print up to n bytes from the file pointer (input or update). */
 void cmdRead(const char *nStr)
 {
@@ -166,25 +170,25 @@ void cmdRead(const char *nStr)
         printf("Error: READ is not allowed in output mode\n");
         return;
     }
-
+ 
     char *end;
     long n = strtol(nStr, &end, 10);
     if (*end || n <= 0) {
         printf("Usage: READ n   (n > 0)\n");
         return;
     }
-
+ 
     int size = fileSize();
     int avail = size - of.pos;
     int count = n < avail ? (int)n : avail;
-
+ 
     putchar('"');
     for (int done = 0; done < count; ) {
         int k   = of.pos / DATA_BYTES;
         int off = of.pos % DATA_BYTES;
         int chunk = DATA_BYTES - off;
         if (chunk > count - done) chunk = count - done;
-
+ 
         int s = dataSector(k, 0);
         fwrite(sector[s].data.userdata + off, 1, (size_t)chunk, stdout);
         of.pos += chunk;
@@ -194,12 +198,12 @@ void cmdRead(const char *nStr)
     putchar('\n');
     if (count < n) printf("End of file reached after %d byte(s)\n", count);
 }
-
+ 
 /*
- WRITE n 'data' : write n bytes at the file pointer (output or update).
- If data is shorter than n it is padded with blanks; if longer, only the
+ WRITE n data : write n bytes at the file pointer (output or update).
+ If data is shorter than n the command is rejected; if longer, only the
  first n bytes are written.  New sectors are allocated as the file grows.
- If the disk fills up, as much as fits is written.
+ If the disk does not have enough free sectors, nothing is written.
  */
 void cmdWrite(const char *nStr, const char *data)
 {
@@ -208,7 +212,7 @@ void cmdWrite(const char *nStr, const char *data)
         printf("Error: WRITE is not allowed in input mode\n");
         return;
     }
-
+ 
     char *end;
     long n = strtol(nStr, &end, 10);
     if (*end || end == nStr || n <= 0) {
@@ -224,7 +228,7 @@ void cmdWrite(const char *nStr, const char *data)
         printf("Error: file would exceed %d bytes\n", MAX_FILE_SIZE);
         return;
     }
-
+ 
     /* Count the new sectors first so a full disk changes nothing. */
     int needSectors = (int)((of.pos + n + DATA_BYTES - 1) / DATA_BYTES);
     int extra = needSectors - sectorCount();
@@ -233,19 +237,19 @@ void cmdWrite(const char *nStr, const char *data)
                extra, freeCount());
         return;
     }
-
+ 
     for (long done = 0; done < n; ) {
         int k   = of.pos / DATA_BYTES;
         int off = of.pos % DATA_BYTES;
         int chunk = DATA_BYTES - off;
         if (chunk > n - done) chunk = (int)(n - done);
-
+ 
         int s = dataSector(k, 1);
         memcpy(sector[s].data.userdata + off, data + done, (size_t)chunk);
         of.pos += chunk;
         done   += chunk;
     }
-
+ 
     short *size = &sector[of.dirSec].directory.dir[of.dirIdx].size;
     if (of.pos > *size) *size = (short)of.pos;
     printf("Wrote %ld byte(s); '%s' is now %d bytes\n", n, of.name, *size);
